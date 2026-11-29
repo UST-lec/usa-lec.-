@@ -1,0 +1,721 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered university student, moderator, administrator, or Super Admin profile synced with Google OAuth / Firebase Auth.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "googleSub": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["student", "moderator", "admin", "super_admin"] },
+        "permissions": { "type": "array", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "assignedSpecializationId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "scopeVersion": { "type": "number" },
+        "lastActivityAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Trusted staff/admin permission entry keyed by Firebase Auth UID with optional specialization scope.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "moderator"] },
+        "permissions": { "type": "array", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "assignedSpecializationId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "scopeVersion": { "type": "number" },
+        "lastActivityAt": { "type": "string", "format": "date-time" },
+        "assignedProfileName": { "type": "string", "maxLength": 120 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "email", "role", "permissions", "status", "addedAt"]
+    },
+    "AdminAssignment": {
+      "title": "AdminAssignment",
+      "description": "Explicit specialization-scoped admin assignment record created and managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationName": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "permissions": { "type": "array", "maxLength": 32 },
+        "scopeVersion": { "type": "number" },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedByEmail": { "type": "string", "maxLength": 254 },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "lastActivityAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "uid", "email", "displayName", "role", "specializationId", "status", "permissions", "scopeVersion", "assignedBy", "assignedByEmail", "assignedAt", "updatedAt"]
+    },
+    "AdminPermissionRecord": {
+      "title": "AdminPermissionRecord",
+      "description": "Normalized per-permission row for specialization-scoped administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-.]+$" },
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "permissionKey": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "granted": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assignmentId", "uid", "specializationId", "permissionKey", "granted", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "AdminInvitation": {
+      "title": "AdminInvitation",
+      "description": "Pending or accepted staff role invitation bound to a verified Google email.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin", "moderator"] },
+        "permissions": { "type": "array", "maxLength": 32 },
+        "assignedSpecializationId": { "type": "string", "maxLength": 128 },
+        "profileName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invitedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "acceptedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "email", "role", "permissions", "status", "invitedBy", "invitedByEmail", "createdAt"]
+    },
+    "PermissionProfile": {
+      "title": "PermissionProfile",
+      "description": "Saved reusable granular permission profile created by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "baseRole": { "type": "string", "enum": ["admin", "moderator"] },
+        "permissions": { "type": "array", "maxLength": 32 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "baseRole", "permissions", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Specialization": {
+      "title": "Specialization",
+      "description": "University academic specialization managed dynamically by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "iconKey": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "iconKey", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Academic year belonging to a specific specialization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "specializationId", "name", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Semester": {
+      "title": "Semester",
+      "description": "Academic semester belonging to a specific specialization and academic year.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "specializationId", "academicYearId", "name", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic course/subject inside a specific semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "code": { "type": "string", "maxLength": 40 },
+        "curriculumVersion": { "type": "string", "maxLength": 80 },
+        "academicContext": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "iconKey": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "specializationId", "academicYearId", "semesterId", "name", "iconKey", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "ProgramCourseLink": {
+      "title": "ProgramCourseLink",
+      "description": "Many-to-many junction record linking a canonical course/subject to an additional specialization, academic year, and semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "specializationId", "academicYearId", "semesterId", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "LectureFile": {
+      "title": "LectureFile",
+      "description": "Uploaded educational lecture file linked to an exact specialization, year, semester, and subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 800 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "lectures_pdf",
+            "powerpoint",
+            "word",
+            "notes",
+            "summaries",
+            "books",
+            "assignments",
+            "past_exams",
+            "extra"
+          ]
+        },
+        "lectureNumber": { "type": "string", "maxLength": 40 },
+        "version": { "type": "string", "maxLength": 40 },
+        "sourceType": { "type": "string", "enum": ["upload", "google_drive"] },
+        "externalUrl": { "type": "string", "maxLength": 1000, "pattern": "^https://(drive|docs)\\.google\\.com/.+$" },
+        "driveFileId": { "type": "string", "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "fileExt": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "storageName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "allowDownload": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "lifecycleStatus": { "type": "string", "enum": ["active", "trashed", "needs_review"] },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "sortOrder": { "type": "number" },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedByEmail": { "type": "string", "maxLength": 254 },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "specializationId",
+        "academicYearId",
+        "semesterId",
+        "subjectId",
+        "title",
+        "category",
+        "fileName",
+        "originalName",
+        "fileExt",
+        "mimeType",
+        "fileSize",
+        "storageName",
+        "allowDownload",
+        "status",
+        "sortOrder",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LectureFileLink": {
+      "title": "LectureFileLink",
+      "description": "Many-to-many academic destination mapping linking a canonical central LectureFile to multiple specializations, years, semesters, and subjects without file duplication.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lectureFileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "lectureFileId", "specializationId", "academicYearId", "semesterId", "subjectId", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "University academic announcement or exam schedule notice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["general", "exams", "lectures", "academic"] },
+        "priority": { "type": "string", "enum": ["normal", "important"] },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "category", "priority", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Notification emitted when new lecture files, subjects, exams, reminders, or announcements are published.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "type": {
+          "type": "string",
+          "enum": [
+            "lecture",
+            "announcement",
+            "system",
+            "lecture_published",
+            "lecture_updated",
+            "subject_added",
+            "file_uploaded",
+            "exam_published",
+            "exam_upcoming",
+            "admin_announcement",
+            "followed_course_update",
+            "shared_course_update",
+            "study_reminder"
+          ]
+        },
+        "priority": { "type": "string", "enum": ["normal", "important"] },
+        "targetScope": { "type": "string", "enum": ["all", "specialization", "year", "subject"] },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "targetSpecializationIds": { "type": "array", "maxLength": 40 },
+        "targetAcademicYearIds": { "type": "array", "maxLength": 40 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 160 },
+        "fileId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "announcementId": { "type": "string", "maxLength": 128 },
+        "isSharedCourse": { "type": "boolean" },
+        "deepLinkUrl": { "type": "string", "maxLength": 320 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "type", "status", "createdAt"]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "Student bookmark referencing a lecture file.",
+      "type": "object",
+      "properties": {
+        "fileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileId", "subjectId", "createdAt"]
+    },
+    "UserReadNotification": {
+      "title": "UserReadNotification",
+      "description": "Tracks per-user read status for a notification without unbounded arrays.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "readAt"]
+    },
+    "UserNotificationPreference": {
+      "title": "UserNotificationPreference",
+      "description": "Per-user notification channel, category, followed courses, retention, and timezone settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enableInApp": { "type": "boolean" },
+        "enableWebPush": { "type": "boolean" },
+        "enableMobilePush": { "type": "boolean" },
+        "enableLectures": { "type": "boolean" },
+        "enableNewSubjects": { "type": "boolean" },
+        "enableFiles": { "type": "boolean" },
+        "enableExams": { "type": "boolean" },
+        "enableReminders": { "type": "boolean" },
+        "enableAdminAnnouncements": { "type": "boolean" },
+        "enableSharedCourses": { "type": "boolean" },
+        "followedSubjectIds": { "type": "array", "maxLength": 100 },
+        "retentionDays": { "type": "number" },
+        "timezone": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "enableInApp", "enableWebPush", "enableMobilePush", "retentionDays", "timezone", "updatedAt"]
+    },
+    "UserReminder": {
+      "title": "UserReminder",
+      "description": "Per-user scheduled reminder for exams, lectures, deadlines, or study plans.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "reminderKind": { "type": "string", "enum": ["exam_24h", "exam_1h", "lecture_time", "assignment_deadline", "new_content", "custom"] },
+        "dueAtUtc": { "type": "string", "maxLength": 64 },
+        "offsetMinutes": { "type": "number" },
+        "triggerAtUtc": { "type": "string", "maxLength": 64 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["scheduled", "sent", "cancelled", "paused"] },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "fileId": { "type": "string", "maxLength": 128 },
+        "deepLinkUrl": { "type": "string", "maxLength": 320 },
+        "sentAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "title", "reminderKind", "dueAtUtc", "offsetMinutes", "triggerAtUtc", "timezone", "status", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable administrative audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["student", "moderator", "admin", "super_admin"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetEmail": { "type": "string", "maxLength": 254 },
+        "oldValue": { "type": "string", "maxLength": 400 },
+        "newValue": { "type": "string", "maxLength": 400 },
+        "result": { "type": "string", "enum": ["success", "denied", "failed"] },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "entityType", "entityId", "entityName", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Configurable upload limits, storage quota, alert thresholds, and backup retention managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "maxFileSizeMB": { "type": "number" },
+        "allowZipUploads": { "type": "boolean" },
+        "platformTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "storageQuotaMB": { "type": "number" },
+        "allowedExtensions": { "type": "array", "maxLength": 20 },
+        "alertThresholds": { "type": "object" },
+        "backupRetentionDays": { "type": "number" },
+        "autoBackupSchedule": { "type": "string", "enum": ["daily", "weekly", "manual"] },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maxFileSizeMB", "allowZipUploads", "platformTitle", "updatedBy", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Database and storage backup metadata tracked by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["database", "files", "full"] },
+        "status": { "type": "string", "enum": ["completed", "failed"] },
+        "totalRecords": { "type": "number" },
+        "totalFiles": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 254 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "status", "totalRecords", "totalFiles", "totalBytes", "createdBy", "createdByEmail", "createdAt"]
+    },
+    "GoogleConnection": {
+      "title": "GoogleConnection",
+      "description": "Per-user non-secret verification status for each Google Workspace integration (never stores OAuth tokens or secrets).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceKey": { "type": "string", "enum": ["picker", "sheets", "forms", "gmail", "calendar", "classroom"] },
+        "status": { "type": "string", "enum": ["connected", "disconnected", "error"] },
+        "connectedEmail": { "type": "string", "maxLength": 254 },
+        "lastVerifiedAt": { "type": "string", "maxLength": 64 },
+        "lastError": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "serviceKey", "status", "lastVerifiedAt", "createdAt", "updatedAt"]
+    },
+    "GoogleIntegration": {
+      "title": "GoogleIntegration",
+      "description": "Platform-level configuration and zero-cost availability metadata for Google Workspace services managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceKey": { "type": "string", "enum": ["picker", "sheets", "forms", "gmail", "calendar", "classroom"] },
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "zeroCostVerified": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "serviceKey", "enabled", "title", "zeroCostVerified", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "AcademicForm": {
+      "title": "AcademicForm",
+      "description": "University quizzes, surveys, and evaluations backed by Google Forms organized by specialization and academic year.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 600 },
+        "formId": { "type": "string", "minLength": 8, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "responderUri": { "type": "string", "maxLength": 1000 },
+        "editUri": { "type": "string", "maxLength": 1000 },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "formCategory": { "type": "string", "enum": ["quiz", "survey", "assignment", "feedback"] },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "formId", "responderUri", "specializationId", "formCategory", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AcademicCalendar": {
+      "title": "AcademicCalendar",
+      "description": "Academic lecture, exam, and deadline events synced with Google Calendar.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 800 },
+        "specializationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "enum": ["lecture", "exam", "deadline", "seminar"] },
+        "startsAt": { "type": "string", "maxLength": 64 },
+        "endsAt": { "type": "string", "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 200 },
+        "googleCalendarId": { "type": "string", "maxLength": 254 },
+        "googleEventId": { "type": "string", "maxLength": 254 },
+        "googleHtmlLink": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "specializationId", "eventType", "startsAt", "endsAt", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GooglePickedFile": {
+      "title": "GooglePickedFile",
+      "description": "Reference to a Google Drive file selected via Google Picker (managed exclusively by Super Admin for course repositories).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driveFileId": { "type": "string", "minLength": 8, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "iconUrl": { "type": "string", "maxLength": 512 },
+        "sizeBytes": { "type": "number" },
+        "linkedLectureFileId": { "type": "string", "maxLength": 128 },
+        "specializationId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "driveFileId", "name", "mimeType", "url", "status", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile documents isolated to owner or Super Admin."
+    },
+    "/users/{userId}/favorites/{fileId}": {
+      "schema": { "$ref": "#/entities/UserFavorite" },
+      "description": "Student saved favorite lecture files."
+    },
+    "/users/{userId}/readNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserReadNotification" },
+      "description": "Student notification read receipts."
+    },
+    "/users/{userId}/notificationPreferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserNotificationPreference" },
+      "description": "Owner-isolated student notification preferences and followed course subscriptions."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/UserReminder" },
+      "description": "Owner-isolated student study and exam reminders."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Trusted staff UID lookup with role, assignedSpecializationId, and granular permissions."
+    },
+    "/adminAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/AdminAssignment" },
+      "description": "Specialization-scoped administrator assignments managed exclusively by Super Admin."
+    },
+    "/adminPermissions/{permissionId}": {
+      "schema": { "$ref": "#/entities/AdminPermissionRecord" },
+      "description": "Normalized per-permission entries linked to specialization admin assignments."
+    },
+    "/adminInvitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvitation" },
+      "description": "Pending staff role invitations verified against Google email."
+    },
+    "/permissionProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PermissionProfile" },
+      "description": "Custom reusable permission templates saved by Super Admin."
+    },
+    "/specializations/{specializationId}": {
+      "schema": { "$ref": "#/entities/Specialization" },
+      "description": "University academic specializations."
+    },
+    "/academicYears/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Academic years linked to specializations."
+    },
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/Semester" },
+      "description": "Semesters linked to academic years."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Academic subjects linked to semesters."
+    },
+    "/lectureFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/LectureFile" },
+      "description": "Lecture files metadata linked to subjects."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "University announcements."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Platform notifications."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable administrative activity audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Platform configuration, storage quota, and backup settings."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Backup manifest records managed by Super Admin."
+    },
+    "/programCourses/{linkId}": {
+      "schema": { "$ref": "#/entities/ProgramCourseLink" },
+      "description": "Many-to-many junction collection linking canonical courses across specializations, academic years, and semesters."
+    },
+    "/lectureFileLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/LectureFileLink" },
+      "description": "Many-to-many distribution junction linking canonical lecture files across specializations, academic years, semesters, and subjects."
+    },
+    "/users/{userId}/googleConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/GoogleConnection" },
+      "description": "Owner-isolated verification metadata for Google Workspace services (tokens never stored)."
+    },
+    "/googleIntegrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/GoogleIntegration" },
+      "description": "Platform-level Google Workspace service status managed by Super Admin."
+    },
+    "/academicForms/{formId}": {
+      "schema": { "$ref": "#/entities/AcademicForm" },
+      "description": "Academic forms and quizzes backed by Google Forms organized by specialization."
+    },
+    "/academicCalendars/{calendarId}": {
+      "schema": { "$ref": "#/entities/AcademicCalendar" },
+      "description": "Academic lecture, exam, and deadline events linked with Google Calendar."
+    },
+    "/googleFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/GooglePickedFile" },
+      "description": "Google Picker selected file references managed exclusively by Super Admin for course repositories."
+    }
+  }
+}

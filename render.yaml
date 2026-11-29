@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: ust-lectures-platform
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/liveness
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPER_ADMIN_EMAIL
+        value: mohammednourr56000@gmail.com
+      - key: UST_STORAGE_QUOTA_MB
+        value: "1024"
+      - key: UST_SIGNING_SECRET
+        generateValue: true
+      - key: VAPID_SUBJECT
+        value: mailto:support@ust-lectures.local

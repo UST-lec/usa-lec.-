@@ -1,0 +1,1517 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions (Primitives) ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPermDocId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-.]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'mohammednourr56000@gmail.com';
+    }
+
+    function hasStaffDoc() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function staffDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (
+        hasStaffDoc() &&
+        staffDoc().role == 'super_admin' &&
+        staffDoc().status == 'active'
+      );
+    }
+
+    function isActiveStaff() {
+      return isBootstrappedAdmin() || (
+        hasStaffDoc() &&
+        staffDoc().status == 'active' &&
+        staffDoc().role in ['super_admin', 'admin', 'moderator']
+      );
+    }
+
+    function isActiveScopedAdmin() {
+      return isVerifiedUser() &&
+        hasStaffDoc() &&
+        staffDoc().status == 'active' &&
+        staffDoc().role == 'admin' &&
+        ('assignedSpecializationId' in staffDoc()) &&
+        isValidId(staffDoc().assignedSpecializationId);
+    }
+
+    function hasScopedSpecPerm(specId, perm) {
+      return isSuperAdmin() || (
+        isActiveScopedAdmin() &&
+        staffDoc().assignedSpecializationId == specId &&
+        perm in staffDoc().permissions
+      );
+    }
+
+    function hasNoUploadOrSovereignPerm(perms) {
+      return !('lectures.upload' in perms) &&
+        !('lectures.edit' in perms) &&
+        !('lectures.publish' in perms) &&
+        !('lectures.delete' in perms) &&
+        !('roles.assign' in perms) &&
+        !('settings.manage' in perms) &&
+        !('storage.view' in perms) &&
+        !('storage.manage' in perms) &&
+        !('users.view' in perms) &&
+        !('users.manage' in perms) &&
+        !('specializations.create' in perms) &&
+        !('specializations.edit' in perms) &&
+        !('specializations.delete' in perms) &&
+        !('subjects.delete' in perms) &&
+        !('audit_logs.view' in perms);
+    }
+
+    function hasPerm(perm) {
+      return isSuperAdmin() || (
+        isActiveStaff() &&
+        !(perm in [
+          'lectures.upload', 'lectures.edit', 'lectures.publish', 'lectures.delete',
+          'roles.assign', 'settings.manage', 'storage.view', 'storage.manage',
+          'users.view', 'users.manage', 'specializations.create', 'specializations.edit',
+          'specializations.delete', 'subjects.delete', 'audit_logs.view'
+        ]) &&
+        perm in staffDoc().permissions
+      );
+    }
+
+    function isValidStatus(status) {
+      return status in ['published', 'draft'];
+    }
+
+    function isValidRole(role) {
+      return role in ['student', 'moderator', 'admin', 'super_admin'];
+    }
+
+    function isValidAccountStatus(status) {
+      return status in ['active', 'suspended'];
+    }
+
+    function isValidPermissionList(perms) {
+      return perms is list &&
+        perms.size() <= 32 &&
+        (perms.size() == 0 || perms[0] is string) &&
+        perms.hasOnly([
+          'users.view',
+          'users.manage',
+          'roles.assign',
+          'specializations.create',
+          'specializations.edit',
+          'specializations.delete',
+          'academic_years.manage',
+          'semesters.manage',
+          'subjects.create',
+          'subjects.edit',
+          'subjects.delete',
+          'lectures.upload',
+          'lectures.edit',
+          'lectures.publish',
+          'lectures.delete',
+          'storage.view',
+          'storage.manage',
+          'announcements.manage',
+          'settings.manage',
+          'audit_logs.view',
+          'spec.dashboard.view',
+          'spec.structure.view',
+          'spec.lectures.metadata.view',
+          'spec.shared_courses.view',
+          'spec.info.manage',
+          'spec.stats.view',
+          'spec.audit.view'
+        ]);
+    }
+
+    function isValidExtensionList(exts) {
+      return exts is list &&
+        exts.size() >= 1 &&
+        exts.size() <= 20 &&
+        exts[0] is string &&
+        exts.hasOnly(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'zip']);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'googleSub',
+          'role', 'permissions', 'status',
+          'specializationId', 'academicYearId',
+          'assignedSpecializationId', 'assignmentId', 'scopeVersion', 'lastActivityAt',
+          'createdAt', 'lastLoginAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        (!('googleSub' in data) || (data.googleSub is string && data.googleSub.size() <= 128)) &&
+        isValidRole(data.role) &&
+        (!('permissions' in data) || isValidPermissionList(data.permissions)) &&
+        (data.role == 'super_admin' || !('permissions' in data) || hasNoUploadOrSovereignPerm(data.permissions)) &&
+        isValidAccountStatus(data.status) &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+        (!('assignedSpecializationId' in data) || (data.assignedSpecializationId is string && data.assignedSpecializationId.size() <= 128)) &&
+        (!('assignmentId' in data) || (data.assignmentId is string && data.assignmentId.size() <= 128)) &&
+        (!('scopeVersion' in data) || (data.scopeVersion is number && data.scopeVersion >= 1 && data.scopeVersion <= 100000)) &&
+        (!('lastActivityAt' in data) || data.lastActivityAt is timestamp || (data.lastActivityAt is string && data.lastActivityAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'permissions', 'status', 'addedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'permissions', 'status',
+          'assignedSpecializationId', 'assignmentId', 'scopeVersion', 'lastActivityAt',
+          'assignedProfileName', 'inviteId', 'addedAt', 'addedBy', 'updatedAt', 'updatedBy'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.role in ['super_admin', 'admin', 'moderator'] &&
+        isValidPermissionList(data.permissions) &&
+        (data.role == 'super_admin' || hasNoUploadOrSovereignPerm(data.permissions)) &&
+        (data.role != 'admin' || (('assignedSpecializationId' in data) && isValidId(data.assignedSpecializationId))) &&
+        isValidAccountStatus(data.status) &&
+        (!('assignedSpecializationId' in data) || isValidId(data.assignedSpecializationId)) &&
+        (!('assignmentId' in data) || isValidId(data.assignmentId)) &&
+        (!('scopeVersion' in data) || (data.scopeVersion is number && data.scopeVersion >= 1 && data.scopeVersion <= 100000)) &&
+        (!('lastActivityAt' in data) || data.lastActivityAt is timestamp || (data.lastActivityAt is string && data.lastActivityAt.size() <= 64)) &&
+        (!('assignedProfileName' in data) || (data.assignedProfileName is string && data.assignedProfileName.size() <= 120)) &&
+        (!('inviteId' in data) || isValidId(data.inviteId)) &&
+        data.addedAt is timestamp &&
+        (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidAdminAssignment(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'displayName', 'role', 'specializationId', 'status', 'permissions', 'scopeVersion', 'assignedBy', 'assignedByEmail', 'assignedAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'email', 'displayName', 'photoURL', 'role',
+          'specializationId', 'specializationName', 'status', 'permissions', 'scopeVersion',
+          'assignedBy', 'assignedByEmail', 'assignedAt', 'lastActivityAt', 'updatedAt', 'updatedBy', 'notes'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.role == 'admin' &&
+        isValidId(data.specializationId) &&
+        (!('specializationName' in data) || (data.specializationName is string && data.specializationName.size() <= 140)) &&
+        isValidAccountStatus(data.status) &&
+        isValidPermissionList(data.permissions) &&
+        hasNoUploadOrSovereignPerm(data.permissions) &&
+        data.scopeVersion is number && data.scopeVersion >= 1 && data.scopeVersion <= 100000 &&
+        isValidId(data.assignedBy) &&
+        data.assignedByEmail is string && data.assignedByEmail.size() <= 254 &&
+        (data.assignedAt is timestamp || (data.assignedAt is string && data.assignedAt.size() <= 64)) &&
+        (!('lastActivityAt' in data) || data.lastActivityAt is timestamp || (data.lastActivityAt is string && data.lastActivityAt.size() <= 64)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400));
+    }
+
+    function isValidAdminPermission(data) {
+      return data.keys().hasAll(['id', 'assignmentId', 'uid', 'specializationId', 'permissionKey', 'granted', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'assignmentId', 'uid', 'specializationId', 'permissionKey', 'granted', 'grantedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidPermDocId(data.id) &&
+        isValidId(data.assignmentId) &&
+        isValidId(data.uid) &&
+        isValidId(data.specializationId) &&
+        data.permissionKey is string && data.permissionKey.size() >= 3 && data.permissionKey.size() <= 80 &&
+        !(data.permissionKey in [
+          'lectures.upload', 'lectures.edit', 'lectures.publish', 'lectures.delete',
+          'roles.assign', 'settings.manage', 'storage.view', 'storage.manage',
+          'users.view', 'users.manage', 'specializations.create', 'specializations.edit',
+          'specializations.delete', 'subjects.delete', 'audit_logs.view'
+        ]) &&
+        data.granted is bool &&
+        isValidId(data.grantedBy) &&
+        (data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidAdminInvitation(data) {
+      return data.keys().hasAll(['id', 'email', 'role', 'permissions', 'status', 'invitedBy', 'invitedByEmail', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'email', 'role', 'permissions', 'assignedSpecializationId', 'profileName',
+          'status', 'invitedBy', 'invitedByEmail',
+          'createdAt', 'acceptedAt', 'acceptedByUid'
+        ]) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['admin', 'moderator'] &&
+        isValidPermissionList(data.permissions) &&
+        hasNoUploadOrSovereignPerm(data.permissions) &&
+        (!('assignedSpecializationId' in data) || isValidId(data.assignedSpecializationId)) &&
+        (!('profileName' in data) || (data.profileName is string && data.profileName.size() <= 120)) &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        isValidId(data.invitedBy) &&
+        data.invitedByEmail is string && data.invitedByEmail.size() >= 3 && data.invitedByEmail.size() <= 254 &&
+        data.createdAt is timestamp &&
+        (!('acceptedAt' in data) || data.acceptedAt is timestamp) &&
+        (!('acceptedByUid' in data) || isValidId(data.acceptedByUid));
+    }
+
+    function isValidPermissionProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'baseRole', 'permissions', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'baseRole', 'permissions', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.baseRole in ['admin', 'moderator'] &&
+        isValidPermissionList(data.permissions) &&
+        hasNoUploadOrSovereignPerm(data.permissions) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSpecialization(data) {
+      return data.keys().hasAll(['id', 'name', 'iconKey', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'iconKey', 'status', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 60 &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['id', 'specializationId', 'name', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'specializationId', 'name', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.specializationId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSemester(data) {
+      return data.keys().hasAll(['id', 'specializationId', 'academicYearId', 'name', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'specializationId', 'academicYearId', 'name', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.specializationId) &&
+        isValidId(data.academicYearId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'specializationId', 'academicYearId', 'semesterId', 'name', 'iconKey', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'specializationId', 'academicYearId', 'semesterId', 'name',
+          'code', 'curriculumVersion', 'academicContext', 'description',
+          'iconKey', 'status', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.specializationId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        (!('code' in data) || (data.code is string && data.code.size() <= 40)) &&
+        (!('curriculumVersion' in data) || (data.curriculumVersion is string && data.curriculumVersion.size() <= 80)) &&
+        (!('academicContext' in data) || (data.academicContext is string && data.academicContext.size() <= 140)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 60 &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProgramCourseLink(data) {
+      return data.keys().hasAll(['id', 'courseId', 'specializationId', 'academicYearId', 'semesterId', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'specializationId', 'academicYearId', 'semesterId',
+          'status', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.courseId) &&
+        isValidId(data.specializationId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLectureCategory(cat) {
+      return cat in ['lectures_pdf', 'powerpoint', 'word', 'notes', 'summaries', 'books', 'assignments', 'past_exams', 'extra'];
+    }
+
+    function isValidGoogleDriveUrl(url) {
+      return url is string && url.size() >= 16 && url.size() <= 1000 &&
+        url.matches('^https://(drive|docs)\\.google\\.com/.+$');
+    }
+
+    function isValidLectureFile(data) {
+      return data.keys().hasAll(['id', 'specializationId', 'academicYearId', 'semesterId', 'subjectId', 'title', 'category', 'fileName', 'originalName', 'fileExt', 'mimeType', 'fileSize', 'storageName', 'allowDownload', 'status', 'sortOrder', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'specializationId', 'academicYearId', 'semesterId', 'subjectId',
+          'title', 'description', 'category', 'lectureNumber', 'version',
+          'sourceType', 'externalUrl', 'driveFileId',
+          'fileName', 'originalName', 'fileExt', 'mimeType', 'fileSize',
+          'storageName', 'storagePath', 'sha256', 'allowDownload', 'status',
+          'lifecycleStatus', 'deletedAt', 'deletedBy', 'sortOrder',
+          'uploadedBy', 'uploadedByEmail', 'uploadedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.specializationId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        isValidId(data.subjectId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
+        isValidLectureCategory(data.category) &&
+        (!('lectureNumber' in data) || (data.lectureNumber is string && data.lectureNumber.size() <= 40)) &&
+        (!('version' in data) || (data.version is string && data.version.size() <= 40)) &&
+        (!('sourceType' in data) || data.sourceType in ['upload', 'google_drive']) &&
+        (!('externalUrl' in data) || isValidGoogleDriveUrl(data.externalUrl)) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() >= 8 && data.driveFileId.size() <= 180 && data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+        (!('sourceType' in data) || data.sourceType != 'google_drive' || ('externalUrl' in data)) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260 &&
+        data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 260 &&
+        data.fileExt is string && data.fileExt.size() >= 1 && data.fileExt.size() <= 20 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 1073741824 &&
+        data.storageName is string && data.storageName.size() >= 1 && data.storageName.size() <= 260 &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400)) &&
+        (!('sha256' in data) || (data.sha256 is string && data.sha256.size() <= 128)) &&
+        data.allowDownload is bool &&
+        isValidStatus(data.status) &&
+        (!('lifecycleStatus' in data) || data.lifecycleStatus in ['active', 'trashed', 'needs_review']) &&
+        (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 64)) &&
+        (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 128)) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+        (!('uploadedByEmail' in data) || (data.uploadedByEmail is string && data.uploadedByEmail.size() <= 254)) &&
+        (!('uploadedByName' in data) || (data.uploadedByName is string && data.uploadedByName.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLectureFileLink(data) {
+      return data.keys().hasAll(['id', 'lectureFileId', 'specializationId', 'academicYearId', 'semesterId', 'subjectId', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'lectureFileId', 'specializationId', 'academicYearId', 'semesterId', 'subjectId',
+          'status', 'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.lectureFileId) &&
+        isValidId(data.specializationId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        isValidId(data.subjectId) &&
+        isValidStatus(data.status) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'category', 'priority', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'category', 'priority', 'specializationId', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 2000 &&
+        data.category in ['general', 'exams', 'lectures', 'academic'] &&
+        data.priority in ['normal', 'important'] &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        isValidStatus(data.status) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'type', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'message', 'type', 'priority', 'targetScope',
+          'specializationId', 'academicYearId', 'targetSpecializationIds', 'targetAcademicYearIds',
+          'subjectId', 'subjectName', 'fileId', 'examId', 'announcementId',
+          'isSharedCourse', 'deepLinkUrl', 'status', 'scheduledFor', 'publishedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 600 &&
+        data.type in [
+          'lecture', 'announcement', 'system',
+          'lecture_published', 'lecture_updated', 'subject_added', 'file_uploaded',
+          'exam_published', 'exam_upcoming', 'admin_announcement',
+          'followed_course_update', 'shared_course_update', 'study_reminder'
+        ] &&
+        (!('priority' in data) || data.priority in ['normal', 'important']) &&
+        (!('targetScope' in data) || data.targetScope in ['all', 'specialization', 'year', 'subject']) &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+        (!('targetSpecializationIds' in data) || (data.targetSpecializationIds is list && data.targetSpecializationIds.size() <= 40)) &&
+        (!('targetAcademicYearIds' in data) || (data.targetAcademicYearIds is list && data.targetAcademicYearIds.size() <= 40)) &&
+        (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128)) &&
+        (!('subjectName' in data) || (data.subjectName is string && data.subjectName.size() <= 160)) &&
+        (!('fileId' in data) || (data.fileId is string && data.fileId.size() <= 128)) &&
+        (!('examId' in data) || (data.examId is string && data.examId.size() <= 128)) &&
+        (!('announcementId' in data) || (data.announcementId is string && data.announcementId.size() <= 128)) &&
+        (!('isSharedCourse' in data) || data.isSharedCourse is bool) &&
+        (!('deepLinkUrl' in data) || (data.deepLinkUrl is string && data.deepLinkUrl.size() <= 320)) &&
+        (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 64)) &&
+        (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64)) &&
+        isValidStatus(data.status) &&
+        (data.createdAt is timestamp || data.createdAt is string);
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['fileId', 'subjectId', 'createdAt']) &&
+        data.keys().hasOnly(['fileId', 'subjectId', 'createdAt']) &&
+        isValidId(data.fileId) &&
+        isValidId(data.subjectId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReadNotification(data) {
+      return data.keys().hasAll(['notificationId', 'readAt']) &&
+        data.keys().hasOnly(['notificationId', 'readAt']) &&
+        isValidId(data.notificationId) &&
+        data.readAt is timestamp;
+    }
+
+    function isValidNotificationPreference(data, userId) {
+      return data.keys().hasAll(['uid', 'enableInApp', 'enableWebPush', 'enableMobilePush', 'retentionDays', 'timezone', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'enableInApp', 'enableWebPush', 'enableMobilePush',
+          'enableLectures', 'enableNewSubjects', 'enableFiles', 'enableExams',
+          'enableReminders', 'enableAdminAnnouncements', 'enableSharedCourses',
+          'followedSubjectIds', 'retentionDays', 'timezone', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.enableInApp is bool &&
+        data.enableWebPush is bool &&
+        data.enableMobilePush is bool &&
+        (!('enableLectures' in data) || data.enableLectures is bool) &&
+        (!('enableNewSubjects' in data) || data.enableNewSubjects is bool) &&
+        (!('enableFiles' in data) || data.enableFiles is bool) &&
+        (!('enableExams' in data) || data.enableExams is bool) &&
+        (!('enableReminders' in data) || data.enableReminders is bool) &&
+        (!('enableAdminAnnouncements' in data) || data.enableAdminAnnouncements is bool) &&
+        (!('enableSharedCourses' in data) || data.enableSharedCourses is bool) &&
+        (!('followedSubjectIds' in data) || (data.followedSubjectIds is list && data.followedSubjectIds.size() <= 100)) &&
+        data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 365 &&
+        data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 80 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUserReminder(data, userId) {
+      return data.keys().hasAll(['id', 'uid', 'title', 'reminderKind', 'dueAtUtc', 'offsetMinutes', 'triggerAtUtc', 'timezone', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'title', 'notes', 'reminderKind',
+          'dueAtUtc', 'offsetMinutes', 'triggerAtUtc', 'timezone', 'status',
+          'specializationId', 'subjectId', 'examId', 'fileId', 'deepLinkUrl',
+          'sentAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.reminderKind in ['exam_24h', 'exam_1h', 'lecture_time', 'assignment_deadline', 'new_content', 'custom'] &&
+        data.dueAtUtc is string && data.dueAtUtc.size() <= 64 &&
+        data.offsetMinutes is number && data.offsetMinutes >= 0 && data.offsetMinutes <= 43200 &&
+        data.triggerAtUtc is string && data.triggerAtUtc.size() <= 64 &&
+        data.timezone is string && data.timezone.size() <= 80 &&
+        data.status in ['scheduled', 'sent', 'cancelled', 'paused'] &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128)) &&
+        (!('examId' in data) || (data.examId is string && data.examId.size() <= 128)) &&
+        (!('fileId' in data) || (data.fileId is string && data.fileId.size() <= 128)) &&
+        (!('deepLinkUrl' in data) || (data.deepLinkUrl is string && data.deepLinkUrl.size() <= 320)) &&
+        (!('sentAt' in data) || (data.sentAt is string && data.sentAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'entityName', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorName', 'actorRole',
+          'action', 'entityType', 'entityId', 'entityName',
+          'specializationId', 'targetUid', 'targetEmail', 'oldValue', 'newValue',
+          'result', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() <= 254 &&
+        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 120)) &&
+        (!('actorRole' in data) || isValidRole(data.actorRole)) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 80 &&
+        isValidId(data.entityId) &&
+        data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 200 &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128)) &&
+        (!('targetEmail' in data) || (data.targetEmail is string && data.targetEmail.size() <= 254)) &&
+        (!('oldValue' in data) || (data.oldValue is string && data.oldValue.size() <= 400)) &&
+        (!('newValue' in data) || (data.newValue is string && data.newValue.size() <= 400)) &&
+        (!('result' in data) || data.result in ['success', 'denied', 'failed']) &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAlertThresholds(t) {
+      return t is map &&
+        t.keys().hasAll(['infoPct', 'warningPct', 'criticalPct', 'blockPct']) &&
+        t.keys().hasOnly(['infoPct', 'warningPct', 'criticalPct', 'blockPct']) &&
+        t.infoPct is number && t.infoPct >= 10 && t.infoPct <= 99 &&
+        t.warningPct is number && t.warningPct >= 10 && t.warningPct <= 99 &&
+        t.criticalPct is number && t.criticalPct >= 10 && t.criticalPct <= 100 &&
+        t.blockPct is number && t.blockPct >= 50 && t.blockPct <= 100;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['maxFileSizeMB', 'allowZipUploads', 'platformTitle', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'maxFileSizeMB', 'allowZipUploads', 'platformTitle',
+          'storageQuotaMB', 'allowedExtensions', 'alertThresholds',
+          'backupRetentionDays', 'autoBackupSchedule',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.maxFileSizeMB is number && data.maxFileSizeMB >= 1 && data.maxFileSizeMB <= 500 &&
+        data.allowZipUploads is bool &&
+        data.platformTitle is string && data.platformTitle.size() >= 2 && data.platformTitle.size() <= 120 &&
+        (!('storageQuotaMB' in data) || (data.storageQuotaMB is number && data.storageQuotaMB >= 1 && data.storageQuotaMB <= 1048576)) &&
+        (!('allowedExtensions' in data) || isValidExtensionList(data.allowedExtensions)) &&
+        (!('alertThresholds' in data) || isValidAlertThresholds(data.alertThresholds)) &&
+        (!('backupRetentionDays' in data) || (data.backupRetentionDays is number && data.backupRetentionDays >= 1 && data.backupRetentionDays <= 365)) &&
+        (!('autoBackupSchedule' in data) || data.autoBackupSchedule in ['daily', 'weekly', 'manual']) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll(['id', 'type', 'status', 'totalRecords', 'totalFiles', 'totalBytes', 'createdBy', 'createdByEmail', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'type', 'status', 'totalRecords', 'totalFiles', 'totalBytes', 'integritySha256', 'verifiedAt', 'verifiedStatus', 'verifiedNotes', 'verifiedBy', 'createdBy', 'createdByEmail', 'notes', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.type in ['database', 'files', 'full'] &&
+        data.status in ['completed', 'failed'] &&
+        data.totalRecords is number && data.totalRecords >= 0 &&
+        data.totalFiles is number && data.totalFiles >= 0 &&
+        data.totalBytes is number && data.totalBytes >= 0 &&
+        (!('integritySha256' in data) || (data.integritySha256 is string && data.integritySha256.size() <= 128)) &&
+        (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64)) &&
+        (!('verifiedStatus' in data) || data.verifiedStatus in ['verified', 'failed']) &&
+        (!('verifiedNotes' in data) || (data.verifiedNotes is string && data.verifiedNotes.size() <= 400)) &&
+        (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 254)) &&
+        isValidId(data.createdBy) &&
+        data.createdByEmail is string && data.createdByEmail.size() <= 254 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGoogleServiceKey(k) {
+      return k in ['picker', 'sheets', 'forms', 'gmail', 'calendar', 'classroom'];
+    }
+
+    function isValidGoogleConnection(data) {
+      return data.keys().hasAll(['id', 'userId', 'serviceKey', 'status', 'lastVerifiedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'serviceKey', 'status', 'connectedEmail', 'lastVerifiedAt', 'lastError', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidGoogleServiceKey(data.serviceKey) &&
+        data.status in ['connected', 'disconnected', 'error'] &&
+        (!('connectedEmail' in data) || (data.connectedEmail is string && data.connectedEmail.size() <= 254)) &&
+        data.lastVerifiedAt is string && data.lastVerifiedAt.size() >= 10 && data.lastVerifiedAt.size() <= 64 &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGoogleIntegration(data) {
+      return data.keys().hasAll(['id', 'serviceKey', 'enabled', 'title', 'zeroCostVerified', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'serviceKey', 'enabled', 'title', 'description', 'zeroCostVerified', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidGoogleServiceKey(data.serviceKey) &&
+        data.enabled is bool &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.zeroCostVerified is bool &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicForm(data) {
+      return data.keys().hasAll(['id', 'title', 'formId', 'responderUri', 'specializationId', 'formCategory', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'formId', 'responderUri', 'editUri',
+          'specializationId', 'academicYearId', 'subjectId', 'formCategory',
+          'status', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.formId is string && data.formId.size() >= 8 && data.formId.size() <= 180 && data.formId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.responderUri is string && data.responderUri.size() >= 16 && data.responderUri.size() <= 1000 &&
+        data.responderUri.matches('^https://docs\\.google\\.com/forms/.+$') &&
+        (!('editUri' in data) || (data.editUri is string && data.editUri.size() <= 1000)) &&
+        isValidId(data.specializationId) &&
+        (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+        (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128)) &&
+        data.formCategory in ['quiz', 'survey', 'assignment', 'feedback'] &&
+        isValidStatus(data.status) &&
+        isValidId(data.createdBy) &&
+        (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 254)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicCalendar(data) {
+      return data.keys().hasAll(['id', 'title', 'specializationId', 'eventType', 'startsAt', 'endsAt', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'specializationId', 'academicYearId', 'subjectId',
+          'eventType', 'startsAt', 'endsAt', 'location',
+          'googleCalendarId', 'googleEventId', 'googleHtmlLink',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
+        isValidId(data.specializationId) &&
+        (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+        (!('subjectId' in data) || (data.subjectId is string && data.subjectId.size() <= 128)) &&
+        data.eventType in ['lecture', 'exam', 'deadline', 'seminar'] &&
+        data.startsAt is string && data.startsAt.size() >= 10 && data.startsAt.size() <= 64 &&
+        data.endsAt is string && data.endsAt.size() >= 10 && data.endsAt.size() <= 64 &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 200)) &&
+        (!('googleCalendarId' in data) || (data.googleCalendarId is string && data.googleCalendarId.size() <= 254)) &&
+        (!('googleEventId' in data) || (data.googleEventId is string && data.googleEventId.size() <= 254)) &&
+        (!('googleHtmlLink' in data) || (data.googleHtmlLink is string && data.googleHtmlLink.size() <= 1000)) &&
+        isValidStatus(data.status) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGooglePickedFile(data) {
+      return data.keys().hasAll(['id', 'driveFileId', 'name', 'mimeType', 'url', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'driveFileId', 'name', 'mimeType', 'url', 'iconUrl', 'sizeBytes',
+          'linkedLectureFileId', 'specializationId', 'status', 'createdBy', 'createdByEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.driveFileId is string && data.driveFileId.size() >= 8 && data.driveFileId.size() <= 180 && data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 260 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        isValidGoogleDriveUrl(data.url) &&
+        (!('iconUrl' in data) || (data.iconUrl is string && data.iconUrl.size() <= 512)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1073741824)) &&
+        (!('linkedLectureFileId' in data) || (data.linkedLectureFileId is string && data.linkedLectureFileId.size() <= 128)) &&
+        (!('specializationId' in data) || (data.specializationId is string && data.specializationId.size() <= 128)) &&
+        data.status in ['active', 'archived'] &&
+        isValidId(data.createdBy) &&
+        (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 254)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Connection Check Document ---
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // --- Users & Subcollections (PII Isolated & Anti-Escalation Enforced) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'active' &&
+        (
+          (incoming().role == 'student' && (!('permissions' in incoming()) || incoming().permissions.size() == 0)) ||
+          (isBootstrappedAdmin() && incoming().role == 'super_admin')
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Owner updating standard profile info (allows healing missing legacy status='active')
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            ((!('status' in existing()) && incoming().status == 'active') || incoming().status == existing().status) &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'googleSub', 'specializationId', 'academicYearId', 'lastLoginAt', 'lastActivityAt', 'status', 'updatedAt'])) ||
+          // Owner syncing verified role/permissions/scope from an authorized admins/{userId} record created via invitation
+          (isOwner(userId) &&
+            existing().role != 'super_admin' &&
+            ((!('status' in existing()) && incoming().status == 'active') || incoming().status == existing().status) &&
+            incoming().email == existing().email &&
+            existsAfter(/databases/$(database)/documents/admins/$(userId)) &&
+            incoming().role == getAfter(/databases/$(database)/documents/admins/$(userId)).data.role &&
+            incoming().permissions == getAfter(/databases/$(database)/documents/admins/$(userId)).data.permissions &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'assignedSpecializationId', 'assignmentId', 'scopeVersion', 'status', 'lastLoginAt', 'lastActivityAt', 'updatedAt'])) ||
+          // Super Admin managing non-super-admin accounts (cannot promote anyone to super_admin via user management)
+          (isSuperAdmin() &&
+            existing().role != 'super_admin' &&
+            incoming().role != 'super_admin' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'status', 'displayName', 'photoURL', 'specializationId', 'academicYearId', 'assignedSpecializationId', 'assignmentId', 'scopeVersion', 'lastActivityAt', 'updatedAt'])) ||
+          // Super Admin updating own profile preferences
+          (isSuperAdmin() &&
+            isOwner(userId) &&
+            incoming().role == 'super_admin' &&
+            incoming().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'status', 'displayName', 'photoURL', 'googleSub', 'specializationId', 'academicYearId', 'lastLoginAt', 'lastActivityAt', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && (
+        (isSuperAdmin() && existing().role != 'super_admin' && userId != request.auth.uid) ||
+        (isVerifiedUser() && isOwner(userId) && existing().role != 'super_admin')
+      );
+
+      match /favorites/{fileId} {
+        allow get: if isValidId(userId) && isValidId(fileId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(fileId) &&
+          isOwner(userId) &&
+          isValidFavorite(incoming()) &&
+          incoming().fileId == fileId &&
+          incoming().createdAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(fileId) &&
+          isOwner(userId) &&
+          isValidFavorite(incoming()) &&
+          incoming().fileId == fileId &&
+          incoming().fileId == existing().fileId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().createdAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fileId', 'subjectId', 'createdAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(fileId) && isOwner(userId);
+      }
+
+      match /readNotifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(notificationId) &&
+          isOwner(userId) &&
+          isValidReadNotification(incoming()) &&
+          incoming().notificationId == notificationId &&
+          incoming().readAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(notificationId) &&
+          isOwner(userId) &&
+          isValidReadNotification(incoming()) &&
+          incoming().notificationId == notificationId &&
+          incoming().notificationId == existing().notificationId &&
+          incoming().readAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['notificationId', 'readAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+      }
+
+      match /notificationPreferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          prefId == 'default' &&
+          isOwner(userId) &&
+          isValidNotificationPreference(incoming(), userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && prefId == 'default' && isOwner(userId);
+      }
+
+      match /reminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(reminderId) &&
+          isOwner(userId) &&
+          isValidUserReminder(incoming(), userId) &&
+          incoming().id == reminderId;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+      }
+
+      match /googleConnections/{connectionId} {
+        allow get: if isValidId(userId) && isValidId(connectionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(connectionId) &&
+          isOwner(userId) &&
+          isValidGoogleConnection(incoming()) &&
+          incoming().id == connectionId &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(connectionId) &&
+          isOwner(userId) &&
+          isValidGoogleConnection(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().serviceKey == existing().serviceKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'connectedEmail', 'lastVerifiedAt', 'lastError', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(connectionId) && isOwner(userId);
+      }
+    }
+
+    // --- Trusted Staff & Granular Permissions Lookup ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidAdminEntry(incoming()) &&
+        incoming().uid == userId &&
+        incoming().addedAt == request.time &&
+        (
+          (isSuperAdmin() && (incoming().role in ['admin', 'moderator'] || (isOwner(userId) && isBootstrappedAdmin() && incoming().role == 'super_admin'))) ||
+          (isOwner(userId) &&
+            ('inviteId' in incoming()) &&
+            isValidId(incoming().inviteId) &&
+            exists(/databases/$(database)/documents/adminInvitations/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/adminInvitations/$(incoming().inviteId)).data.status == 'pending' &&
+            get(/databases/$(database)/documents/adminInvitations/$(incoming().inviteId)).data.email == request.auth.token.email &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == get(/databases/$(database)/documents/adminInvitations/$(incoming().inviteId)).data.role &&
+            incoming().permissions == get(/databases/$(database)/documents/adminInvitations/$(incoming().inviteId)).data.permissions &&
+            incoming().status == 'active' &&
+            incoming().role in ['admin', 'moderator'])
+        );
+
+      allow update: if isSuperAdmin() &&
+        isValidId(userId) &&
+        isValidAdminEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().addedAt == existing().addedAt &&
+        existing().role != 'super_admin' &&
+        incoming().role in ['admin', 'moderator'];
+
+      allow delete: if isSuperAdmin() && isValidId(userId) && existing().role != 'super_admin' && userId != request.auth.uid;
+    }
+
+    // --- Specialization-Scoped Admin Assignments (Super Admin Managed) ---
+    match /adminAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && (isSuperAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isSuperAdmin() &&
+        isValidId(assignmentId) &&
+        isValidAdminAssignment(incoming()) &&
+        incoming().id == assignmentId &&
+        existsAfter(/databases/$(database)/documents/specializations/$(incoming().specializationId));
+      allow update: if isSuperAdmin() &&
+        isValidId(assignmentId) &&
+        isValidAdminAssignment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().assignedAt == existing().assignedAt &&
+        existsAfter(/databases/$(database)/documents/specializations/$(incoming().specializationId));
+      allow delete: if isSuperAdmin() && isValidId(assignmentId);
+    }
+
+    // --- Normalized Per-Permission Records (Super Admin Managed) ---
+    match /adminPermissions/{permissionId} {
+      allow get: if isValidPermDocId(permissionId) && (isSuperAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isSuperAdmin() &&
+        isValidPermDocId(permissionId) &&
+        isValidAdminPermission(incoming()) &&
+        incoming().id == permissionId;
+      allow update: if isSuperAdmin() &&
+        isValidPermDocId(permissionId) &&
+        isValidAdminPermission(incoming()) &&
+        incoming().id == existing().id;
+      allow delete: if isSuperAdmin() && isValidPermDocId(permissionId);
+    }
+
+    // --- Pending Staff Invitations ---
+    match /adminInvitations/{inviteId} {
+      allow get: if isValidId(inviteId) && (isSuperAdmin() || (isVerifiedUser() && existing().email == request.auth.token.email));
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().email == request.auth.token.email);
+
+      allow create: if isSuperAdmin() &&
+        isValidId(inviteId) &&
+        isValidAdminInvitation(incoming()) &&
+        incoming().id == inviteId &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidAdminInvitation(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'profileName', 'status'])) ||
+          (existing().status == 'pending' &&
+            existing().email == request.auth.token.email &&
+            incoming().status == 'accepted' &&
+            incoming().acceptedByUid == request.auth.uid &&
+            incoming().role == existing().role &&
+            incoming().permissions == existing().permissions &&
+            incoming().acceptedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'acceptedByUid']))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(inviteId);
+    }
+
+    // --- Custom Permission Profiles ---
+    match /permissionProfiles/{profileId} {
+      allow get: if isValidId(profileId) && isSuperAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(profileId) &&
+        isValidPermissionProfile(incoming()) &&
+        incoming().id == profileId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(profileId) &&
+        isValidPermissionProfile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'baseRole', 'permissions', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(profileId);
+    }
+
+    // --- Academic Hierarchy (Specialization-Scoped Admin + Super Admin RBAC) ---
+    match /specializations/{specializationId} {
+      allow get: if isValidId(specializationId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(specializationId) &&
+        isValidSpecialization(incoming()) &&
+        incoming().id == specializationId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(specializationId) &&
+        isValidSpecialization(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'status', 'sortOrder', 'updatedAt'])) ||
+          (hasScopedSpecPerm(specializationId, 'spec.info.manage') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(specializationId);
+    }
+
+    match /academicYears/{yearId} {
+      allow get: if isValidId(yearId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isValidId(yearId) &&
+        isValidAcademicYear(incoming()) &&
+        incoming().id == yearId &&
+        hasScopedSpecPerm(incoming().specializationId, 'academic_years.manage') &&
+        existsAfter(/databases/$(database)/documents/specializations/$(incoming().specializationId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(yearId) &&
+        isValidAcademicYear(incoming()) &&
+        hasScopedSpecPerm(existing().specializationId, 'academic_years.manage') &&
+        incoming().id == existing().id &&
+        incoming().specializationId == existing().specializationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(yearId) && hasScopedSpecPerm(existing().specializationId, 'academic_years.manage');
+    }
+
+    match /semesters/{semesterId} {
+      allow get: if isValidId(semesterId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isValidId(semesterId) &&
+        isValidSemester(incoming()) &&
+        incoming().id == semesterId &&
+        hasScopedSpecPerm(incoming().specializationId, 'semesters.manage') &&
+        existsAfter(/databases/$(database)/documents/academicYears/$(incoming().academicYearId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(semesterId) &&
+        isValidSemester(incoming()) &&
+        hasScopedSpecPerm(existing().specializationId, 'semesters.manage') &&
+        incoming().id == existing().id &&
+        incoming().specializationId == existing().specializationId &&
+        incoming().academicYearId == existing().academicYearId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(semesterId) && hasScopedSpecPerm(existing().specializationId, 'semesters.manage');
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isValidId(subjectId) &&
+        isValidSubject(incoming()) &&
+        incoming().id == subjectId &&
+        hasScopedSpecPerm(incoming().specializationId, 'subjects.create') &&
+        existsAfter(/databases/$(database)/documents/semesters/$(incoming().semesterId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(subjectId) &&
+        isValidSubject(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'specializationId', 'academicYearId', 'semesterId',
+              'name', 'code', 'curriculumVersion', 'academicContext', 'description',
+              'iconKey', 'status', 'sortOrder', 'updatedAt'
+            ])) ||
+          (hasScopedSpecPerm(existing().specializationId, 'subjects.edit') &&
+            incoming().specializationId == existing().specializationId &&
+            incoming().academicYearId == existing().academicYearId &&
+            incoming().semesterId == existing().semesterId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'code', 'curriculumVersion', 'academicContext', 'description',
+              'iconKey', 'status', 'sortOrder', 'updatedAt'
+            ]))
+        );
+      allow delete: if isSuperAdmin() && isValidId(subjectId);
+    }
+
+    match /programCourses/{linkId} {
+      allow get: if isValidId(linkId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(linkId) &&
+        isValidProgramCourseLink(incoming()) &&
+        incoming().id == linkId &&
+        existsAfter(/databases/$(database)/documents/subjects/$(incoming().courseId)) &&
+        existsAfter(/databases/$(database)/documents/semesters/$(incoming().semesterId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(linkId) &&
+        isValidProgramCourseLink(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().courseId == existing().courseId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['specializationId', 'academicYearId', 'semesterId', 'status', 'sortOrder', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(linkId);
+    }
+
+    // --- Lecture Files & Distribution Links: UPLOAD / EDIT / PUBLISH / DELETE EXCLUSIVE TO SUPER ADMIN ---
+    match /lectureFiles/{fileId} {
+      allow get: if isValidId(fileId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+
+      allow create: if isSuperAdmin() &&
+        isValidId(fileId) &&
+        isValidLectureFile(incoming()) &&
+        incoming().id == fileId &&
+        incoming().uploadedBy == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(fileId) &&
+        isValidLectureFile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uploadedBy == existing().uploadedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'specializationId', 'academicYearId', 'semesterId', 'subjectId',
+          'title', 'description', 'category', 'lectureNumber', 'version',
+          'sourceType', 'externalUrl', 'driveFileId',
+          'fileName', 'originalName', 'fileExt', 'mimeType', 'fileSize',
+          'storageName', 'storagePath', 'sha256', 'allowDownload', 'status',
+          'lifecycleStatus', 'deletedAt', 'deletedBy', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(fileId);
+    }
+
+    match /lectureFileLinks/{linkId} {
+      allow get: if isValidId(linkId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+
+      allow create: if isSuperAdmin() &&
+        isValidId(linkId) &&
+        isValidLectureFileLink(incoming()) &&
+        incoming().id == linkId &&
+        (!('createdBy' in incoming()) || incoming().createdBy == request.auth.uid) &&
+        existsAfter(/databases/$(database)/documents/lectureFiles/$(incoming().lectureFileId)) &&
+        existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(linkId) &&
+        isValidLectureFileLink(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().lectureFileId == existing().lectureFileId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'specializationId', 'academicYearId', 'semesterId', 'subjectId',
+          'status', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(linkId);
+    }
+
+    // --- Announcements & Notifications (Scoped by Specialization for Admins) ---
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && ('specializationId' in existing()) && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().id == announcementId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isSuperAdmin() || (('specializationId' in incoming()) && hasScopedSpecPerm(incoming().specializationId, 'announcements.manage')));
+      allow update: if isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'priority', 'specializationId', 'status', 'updatedAt']) &&
+        (isSuperAdmin() || (
+          ('specializationId' in existing()) &&
+          hasScopedSpecPerm(existing().specializationId, 'announcements.manage') &&
+          incoming().specializationId == existing().specializationId
+        ));
+      allow delete: if isValidId(announcementId) && (
+        isSuperAdmin() ||
+        (('specializationId' in existing()) && hasScopedSpecPerm(existing().specializationId, 'announcements.manage'))
+      );
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (existing().status == 'published' || isSuperAdmin() || (isActiveScopedAdmin() && ('specializationId' in existing()) && staffDoc().assignedSpecializationId == existing().specializationId));
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().id == notificationId &&
+        (incoming().createdAt == request.time || incoming().createdAt is string) &&
+        (isSuperAdmin() || (
+          ('specializationId' in incoming()) &&
+          (!('targetScope' in incoming()) || incoming().targetScope != 'all') &&
+          hasScopedSpecPerm(incoming().specializationId, 'announcements.manage')
+        ));
+      allow update: if isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'status', 'priority', 'publishedAt']) &&
+        (isSuperAdmin() || (
+          ('specializationId' in existing()) &&
+          hasScopedSpecPerm(existing().specializationId, 'announcements.manage')
+        ));
+      allow delete: if isValidId(notificationId) && (
+        isSuperAdmin() ||
+        (('specializationId' in existing()) && hasScopedSpecPerm(existing().specializationId, 'announcements.manage'))
+      );
+    }
+
+    // --- Immutable Admin Activity Audit Logs ---
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && (
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() &&
+          ('spec.audit.view' in staffDoc().permissions) &&
+          (('specializationId' in existing() && existing().specializationId == staffDoc().assignedSpecializationId) || existing().actorUid == request.auth.uid))
+      );
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().actorUid == request.auth.uid);
+      allow create: if isActiveStaff() &&
+        isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // --- Settings & Storage Quota ---
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'platform' || isSuperAdmin());
+      allow list: if false;
+      allow create: if (isSuperAdmin() || hasPerm('settings.manage')) &&
+        isValidId(settingId) &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSuperAdmin() || hasPerm('settings.manage')) ||
+          (hasPerm('storage.manage') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'maxFileSizeMB', 'allowZipUploads', 'storageQuotaMB', 'allowedExtensions', 'alertThresholds', 'updatedBy', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    // --- Backup Records ---
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isSuperAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(backupId) &&
+        isValidBackupRecord(incoming()) &&
+        incoming().id == backupId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(backupId) &&
+        isValidBackupRecord(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().type == existing().type &&
+        incoming().status == existing().status &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdByEmail == existing().createdByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['verifiedAt', 'verifiedStatus', 'verifiedNotes', 'verifiedBy']);
+      allow delete: if false;
+    }
+
+    // --- Platform Google Workspace Integrations (Super Admin Managed) ---
+    match /googleIntegrations/{integrationId} {
+      allow get: if isValidId(integrationId) && (existing().enabled == true || isSuperAdmin());
+      allow list: if existing().enabled == true || isBootstrappedAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(integrationId) &&
+        isValidGoogleIntegration(incoming()) &&
+        incoming().id == integrationId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(integrationId) &&
+        isValidGoogleIntegration(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().serviceKey == existing().serviceKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'title', 'description', 'zeroCostVerified', 'updatedBy', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(integrationId);
+    }
+
+    // --- Academic Forms & Quizzes via Google Forms ---
+    match /academicForms/{formId} {
+      allow get: if isValidId(formId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(formId) &&
+        isValidAcademicForm(incoming()) &&
+        incoming().id == formId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isSuperAdmin() || hasScopedSpecPerm(incoming().specializationId, 'announcements.manage'));
+      allow update: if isVerifiedUser() &&
+        isValidId(formId) &&
+        isValidAcademicForm(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'responderUri', 'editUri', 'academicYearId', 'subjectId', 'formCategory', 'status', 'updatedAt'
+        ]) &&
+        (isSuperAdmin() || (
+          hasScopedSpecPerm(existing().specializationId, 'announcements.manage') &&
+          incoming().specializationId == existing().specializationId
+        ));
+      allow delete: if isValidId(formId) && (
+        isSuperAdmin() ||
+        hasScopedSpecPerm(existing().specializationId, 'announcements.manage')
+      );
+    }
+
+    // --- Academic Calendar Events Synced with Google Calendar ---
+    match /academicCalendars/{calendarId} {
+      allow get: if isValidId(calendarId) && (
+        existing().status == 'published' ||
+        isSuperAdmin() ||
+        (isActiveScopedAdmin() && staffDoc().assignedSpecializationId == existing().specializationId)
+      );
+      allow list: if existing().status == 'published' || isBootstrappedAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(calendarId) &&
+        isValidAcademicCalendar(incoming()) &&
+        incoming().id == calendarId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isSuperAdmin() || hasScopedSpecPerm(incoming().specializationId, 'announcements.manage'));
+      allow update: if isVerifiedUser() &&
+        isValidId(calendarId) &&
+        isValidAcademicCalendar(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'academicYearId', 'subjectId', 'eventType',
+          'startsAt', 'endsAt', 'location', 'googleCalendarId', 'googleEventId', 'googleHtmlLink', 'status', 'updatedAt'
+        ]) &&
+        (isSuperAdmin() || (
+          hasScopedSpecPerm(existing().specializationId, 'announcements.manage') &&
+          incoming().specializationId == existing().specializationId
+        ));
+      allow delete: if isValidId(calendarId) && (
+        isSuperAdmin() ||
+        hasScopedSpecPerm(existing().specializationId, 'announcements.manage')
+      );
+    }
+
+    // --- Google Picker Selected Files (Course Repository Writes Exclusive to Super Admin) ---
+    match /googleFiles/{fileId} {
+      allow get: if isValidId(fileId) && (
+        isSuperAdmin() ||
+        (isVerifiedUser() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && existing().createdBy == request.auth.uid);
+      allow create: if isSuperAdmin() &&
+        isValidId(fileId) &&
+        isValidGooglePickedFile(incoming()) &&
+        incoming().id == fileId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(fileId) &&
+        isValidGooglePickedFile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().driveFileId == existing().driveFileId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'mimeType', 'url', 'iconUrl', 'sizeBytes', 'linkedLectureFileId', 'specializationId', 'status', 'updatedAt'
+        ]);
+      allow delete: if isSuperAdmin() && isValidId(fileId);
+    }
+  }
+}
